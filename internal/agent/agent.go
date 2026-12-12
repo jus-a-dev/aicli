@@ -171,7 +171,7 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 // checkpointBeforeEdit snapshots the target of a file-writing tool so the edit
 // can be undone. It is a no-op for other tools or when no manager is set.
 func (a *Agent) checkpointBeforeEdit(tc types.ToolCall) error {
-	if a.checkpoints == nil || tc.Function.Name != "write_file" {
+	if a.checkpoints == nil || (tc.Function.Name != "write_file" && tc.Function.Name != "edit_file") {
 		return nil
 	}
 	var args struct {
@@ -180,7 +180,7 @@ func (a *Agent) checkpointBeforeEdit(tc types.ToolCall) error {
 	if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil || args.Path == "" {
 		return nil // the tool itself will report the bad arguments
 	}
-	cp, err := a.checkpoints.Create("before write_file "+args.Path, []string{args.Path})
+	cp, err := a.checkpoints.Create("before "+tc.Function.Name+" "+args.Path, []string{args.Path})
 	if err != nil {
 		return err
 	}
@@ -200,6 +200,7 @@ func (a *Agent) emit(e Event) {
 func isDangerous(toolName string) bool {
 	dangerous := map[string]bool{
 		"write_file":  true,
+		"edit_file":   true,
 		"run_command": true,
 	}
 	return dangerous[toolName]
