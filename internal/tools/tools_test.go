@@ -18,14 +18,7 @@ func TestReadFile(t *testing.T) {
 	path := filepath.Join(dir, "hello.txt")
 	os.WriteFile(path, []byte("line1\nline2\nline3\n"), 0o644)
 
-	result := reg.Execute(context.Background(), types.ToolCall{
-		ID:   "1",
-		Type: "function",
-		Function: types.ToolCallFunction{
-			Name:      "read_file",
-			Arguments: `{"path": "` + path + `"}`,
-		},
-	})
+	result := reg.Execute(context.Background(), call(t, "read_file", map[string]any{"path": path}))
 
 	if result.IsError {
 		t.Fatalf("unexpected error: %s", result.Content)
@@ -40,14 +33,7 @@ func TestWriteFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "output.txt")
 
-	result := reg.Execute(context.Background(), types.ToolCall{
-		ID:   "2",
-		Type: "function",
-		Function: types.ToolCallFunction{
-			Name:      "write_file",
-			Arguments: `{"path": "` + path + `", "content": "written by tool\n"}`,
-		},
-	})
+	result := reg.Execute(context.Background(), call(t, "write_file", map[string]any{"path": path, "content": "written by tool\n"}))
 
 	if result.IsError {
 		t.Fatalf("unexpected error: %s", result.Content)
@@ -64,14 +50,7 @@ func TestListDirectory(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte(""), 0o644)
 	os.WriteFile(filepath.Join(dir, "b.go"), []byte(""), 0o644)
 
-	result := reg.Execute(context.Background(), types.ToolCall{
-		ID:   "3",
-		Type: "function",
-		Function: types.ToolCallFunction{
-			Name:      "list_directory",
-			Arguments: `{"path": "` + dir + `"}`,
-		},
-	})
+	result := reg.Execute(context.Background(), call(t, "list_directory", map[string]any{"path": dir}))
 
 	if result.IsError {
 		t.Fatalf("unexpected error: %s", result.Content)
