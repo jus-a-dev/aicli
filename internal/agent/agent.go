@@ -38,13 +38,14 @@ type Event struct {
 type EventType int
 
 const (
-	EventThinking  EventType = iota
-	EventTool               // tool is about to run
-	EventToolDone           // tool finished
-	EventMessage            // assistant text
-	EventDone               // task complete
-	EventError              // unrecoverable error
-	EventApproval           // awaiting user approval
+	EventThinking   EventType = iota
+	EventTool                 // tool is about to run
+	EventToolDone             // tool finished
+	EventMessage              // assistant text
+	EventDone                 // task complete
+	EventError                // unrecoverable error
+	EventApproval             // awaiting user approval
+	EventCheckpoint           // a checkpoint was saved before a file edit (Message = path, Result = checkpoint ID)
 )
 
 // ApprovalFunc is called when the agent needs user approval before executing a tool.
@@ -143,6 +144,16 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 				}
 			}
 
+			if err := a.checkpointBeforeEdit(tc); err != nil {
+				a.session.AddToolResult(types.ToolResult{
+					ToolCallID: tc.ID,
+					Name:       tc.Function.Name,
+					Content:    "could not save an undo checkpoint, edit skipped: " + err.Error(),
+					IsError:    true,
+				})
+				continue
+			}
+
 			a.emit(Event{Type: EventTool, Tool: tc.Function.Name, Message: formatArgs(tc.Function.Arguments)})
 
 			result := a.tools.Execute(ctx, tc)
@@ -157,6 +168,26 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 	return err
 }
 
+// checkpointBeforeEdit snapshots the target of a file-writing tool so the edit
+// can be undone. It is a no-op for other tools or when no manager is set.
+func (a *Agent) checkpointBeforeEdit(tc types.ToolCall) error {
+	if a.checkpoints == nil || tc.Function.Name != "write_file" {
+		return nil
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil || args.Path == "" {
+		return nil // the tool itself will report the bad arguments
+	}
+	cp, err := a.checkpoints.Create("before write_file "+args.Path, []string{args.Path})
+	if err != nil {
+		return err
+	}
+	a.emit(Event{Type: EventCheckpoint, Tool: tc.Function.Name, Message: args.Path, Result: cp.ID})
+	return nil
+}
+
 func (a *Agent) emit(e Event) {
 	select {
 	case a.events <- e:
@@ -168,8 +199,8 @@ func (a *Agent) emit(e Event) {
 // isDangerous returns true for tools that modify state and require confirmation.
 func isDangerous(toolName string) bool {
 	dangerous := map[string]bool{
-		"write_file":    true,
-		"run_command":   true,
+		"write_file":  true,
+		"run_command": true,
 	}
 	return dangerous[toolName]
 }
