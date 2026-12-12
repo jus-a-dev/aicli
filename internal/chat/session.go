@@ -163,7 +163,7 @@ func (s *Session) maybeCompact() {
 		if m.Role == types.RoleSystem {
 			continue
 		}
-		summary.WriteString(fmt.Sprintf("[%s]: %s\n", m.Role, truncate(m.Content, 200)))
+		fmt.Fprintf(&summary, "[%s]: %s\n", m.Role, truncate(m.Content, 200))
 	}
 
 	compressed := []types.Message{
