@@ -165,3 +165,71 @@ func TestAgentApprovedWriteCanBeUndone(t *testing.T) {
 		t.Error("/undo should remove the file the agent created")
 	}
 }
+
+func TestStreamTokensStayOnReplyLineWhenBusyLineIsAdded(t *testing.T) {
+	m := newTestModel(t, &fakeProvider{deltas: []string{"Hello", ", world"}})
+	m.textarea.SetValue("hi")
+
+	// Take the first token, then press Enter mid-stream.
+	first := true
+	drive(t, m, m.handleSubmit(), func(msg tea.Msg) bool {
+		if _, ok := msg.(streamTokenMsg); ok && first {
+			first = false
+			m.Update(msg)
+			m.textarea.SetValue("again")
+			m.handleSubmit() // adds the "busy" line
+			return false
+		}
+		return false
+	})
+
+	var reply, busy string
+	for _, line := range m.history {
+		if strings.Contains(line, "Assistant:") {
+			reply = line
+		}
+		if strings.Contains(line, "busy:") {
+			busy = line
+		}
+	}
+	if !strings.Contains(reply, "Hello, world") {
+		t.Errorf("reply line should hold the whole reply, got %q", reply)
+	}
+	if strings.Contains(busy, "world") {
+		t.Errorf("tokens leaked onto the busy line: %q", busy)
+	}
+}
+
+func TestApprovalAfterEscIsDeniedWithoutPrompt(t *testing.T) {
+	m := newTestModel(t, &fakeProvider{})
+	_, cancel := context.WithCancel(context.Background())
+	m.start(make(chan tea.Msg, 1), cancel)
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	reply := make(chan bool, 1)
+	m.Update(approvalRequestMsg{tool: "write_file", desc: "run write_file", reply: reply})
+
+	if m.pending != nil {
+		t.Error("no prompt should be shown after esc")
+	}
+	if ok := <-reply; ok {
+		t.Error("a late approval request must be denied")
+	}
+}
+
+func TestApprovalPromptFollowsAgentExplanation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.txt")
+	call := writeFileCall(t, path)
+	call.Content = "I will create out.txt"
+	for i := 0; i < 20; i++ { // ordering bugs are racy; repeat
+		m := newTestModel(t, &fakeProvider{responses: []types.Message{call}})
+		drive(t, m, m.runAgent("create the file"), func(msg tea.Msg) bool {
+			_, ok := msg.(approvalRequestMsg)
+			return ok
+		})
+		if !strings.Contains(strings.Join(m.history, "\n"), "I will create out.txt") {
+			t.Fatalf("run %d: approval prompt arrived before the agent's explanation", i)
+		}
+		m.cancelFn()
+	}
+}

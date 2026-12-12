@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -114,6 +115,9 @@ type Model struct {
 	cancelFn context.CancelFunc  // cancels the running operation
 	pending  *approvalRequestMsg // non-nil while waiting for y/n
 	touched  map[string]bool     // files the agent wrote this session
+
+	replyLine int  // history index the streamed reply is written to
+	cancelled bool // esc was pressed; drop late tokens and approvals
 }
 
 // New creates the root model.
@@ -179,6 +183,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyEsc:
 			if m.loading && m.cancelFn != nil {
 				m.cancelFn()
+				m.cancelled = true
 				m.appendHistory(styleSystem.Render("cancelled"))
 				return m, nil
 			}
@@ -189,13 +194,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case streamTokenMsg:
-		m.appendToLast(string(msg))
-		m.refresh()
+		if !m.cancelled {
+			m.appendToReply(string(msg))
+			m.refresh()
+		}
 		return m, waitFor(m.sub)
 
 	case streamDoneMsg:
 		m.finish()
-		if msg.err != nil && msg.err != context.Canceled {
+		if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 			m.appendHistory(styleError.Render("Error: " + msg.err.Error()))
 		}
 		usage := m.session.TokenUsage()
@@ -207,6 +214,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitFor(m.sub)
 
 	case approvalRequestMsg:
+		if m.cancelled {
+			msg.reply <- false // the run is already cancelled; never prompt
+			return m, waitFor(m.sub)
+		}
 		m.pending = &msg
 		m.appendHistory(styleApproval.Render(fmt.Sprintf("  ? allow %s? [y/n]", msg.desc)))
 		return m, nil // resubscribe after the user answers
@@ -295,6 +306,7 @@ func (m *Model) handleSubmit() tea.Cmd {
 	m.appendHistory(styleUser.Render("You: ") + input)
 	m.session.AddMessage(types.Message{Role: types.RoleUser, Content: m.buildContextualMessage(input)})
 	m.appendHistory(styleAssistant.Render("Assistant: "))
+	m.replyLine = len(m.history) - 1
 	return m.streamResponse()
 }
 
@@ -408,16 +420,16 @@ func (m *Model) runAgent(task string) tea.Cmd {
 	m.start(sub, cancel)
 
 	autoApprove := m.cfg.Agent.AutoApprove || !m.cfg.Agent.ConfirmDangerous
+	replies := make(chan chan bool, 1)
 	approve := func(tool, desc string) bool {
 		if autoApprove {
 			return true
 		}
+		// Hand the reply channel to the forwarder below, which turns the
+		// EventApproval preceding this call into a prompt. Sending through
+		// the forwarder keeps the prompt after every earlier agent event.
 		reply := make(chan bool, 1)
-		select {
-		case sub <- approvalRequestMsg{tool: tool, desc: desc, reply: reply}:
-		case <-ctx.Done():
-			return false
-		}
+		replies <- reply // buffered; the agent asks for one approval at a time
 		select {
 		case ok := <-reply:
 			return ok
@@ -434,6 +446,14 @@ func (m *Model) runAgent(task string) tea.Cmd {
 		errCh := make(chan error, 1)
 		go func() { errCh <- a.Run(ctx, task) }()
 		for evt := range a.Events() {
+			if evt.Type == agent.EventApproval && !autoApprove {
+				select {
+				case reply := <-replies:
+					sub <- approvalRequestMsg{tool: evt.Tool, desc: evt.Message, reply: reply}
+				case <-ctx.Done():
+				}
+				continue
+			}
 			sub <- agentEventMsg(evt)
 		}
 		sub <- agentDoneMsg{err: <-errCh}
@@ -587,6 +607,7 @@ func (m *Model) start(sub chan tea.Msg, cancel context.CancelFunc) {
 	m.sub = sub
 	m.cancelFn = cancel
 	m.loading = true
+	m.cancelled = false
 }
 
 func (m *Model) finish() {
@@ -605,12 +626,15 @@ func (m *Model) appendHistory(line string) {
 	m.refresh()
 }
 
-func (m *Model) appendToLast(delta string) {
-	if len(m.history) == 0 {
+// appendToReply adds streamed text to the reply's own line, so status lines
+// appended mid-stream (e.g. "busy") don't get tokens glued onto them.
+func (m *Model) appendToReply(delta string) {
+	if m.replyLine < 0 || m.replyLine >= len(m.history) {
 		m.history = append(m.history, delta)
+		m.replyLine = len(m.history) - 1
 		return
 	}
-	m.history[len(m.history)-1] += delta
+	m.history[m.replyLine] += delta
 }
 
 func (m *Model) buildContextualMessage(input string) string {
