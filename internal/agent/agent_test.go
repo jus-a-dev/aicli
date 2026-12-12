@@ -146,3 +146,30 @@ func TestAgentStopsAtMaxIterations(t *testing.T) {
 		t.Errorf("provider called %d times, want 2", p.calls)
 	}
 }
+
+func TestAgentDropsCheckpointWhenEditFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.go")
+	os.WriteFile(path, []byte("x := 1\n"), 0o644)
+	cm := editing.NewCheckpointManager(filepath.Join(dir, ".aicli", "checkpoints"))
+
+	args, _ := json.Marshal(map[string]string{"path": path, "search": "not in the file", "replace": "y"})
+	failing := types.Message{Role: types.RoleAssistant, ToolCalls: []types.ToolCall{{
+		ID: "1", Type: "function",
+		Function: types.ToolCallFunction{Name: "edit_file", Arguments: string(args)},
+	}}}
+	p := &scriptedProvider{responses: []types.Message{failing}}
+
+	events, err := run(t, p, cm, func(string, string) bool { return true }, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Type == agent.EventCheckpoint {
+			t.Fatalf("a failed edit must not report a checkpoint: %+v", e)
+		}
+	}
+	if cps, _ := cm.List(); len(cps) != 0 {
+		t.Fatalf("a failed edit must not leave a checkpoint behind, found %d", len(cps))
+	}
+}

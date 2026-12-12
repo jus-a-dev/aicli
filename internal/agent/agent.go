@@ -144,7 +144,8 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 				}
 			}
 
-			if err := a.checkpointBeforeEdit(tc); err != nil {
+			cp, err := a.checkpointBeforeEdit(tc)
+			if err != nil {
 				a.session.AddToolResult(types.ToolResult{
 					ToolCallID: tc.ID,
 					Name:       tc.Function.Name,
@@ -157,6 +158,17 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 			a.emit(Event{Type: EventTool, Tool: tc.Function.Name, Message: formatArgs(tc.Function.Arguments)})
 
 			result := a.tools.Execute(ctx, tc)
+			if cp != nil {
+				if result.IsError {
+					// Nothing was written, so this checkpoint would make
+					// /undo a no-op. Drop it.
+					_ = a.checkpoints.Delete(cp.ID)
+				} else {
+					for _, path := range cp.Paths() {
+						a.emit(Event{Type: EventCheckpoint, Tool: tc.Function.Name, Message: path, Result: cp.ID})
+					}
+				}
+			}
 
 			a.emit(Event{Type: EventToolDone, Tool: tc.Function.Name, Result: result.Content})
 			a.session.AddToolResult(result)
@@ -169,26 +181,26 @@ func (a *Agent) Run(ctx context.Context, task string) error {
 }
 
 // checkpointBeforeEdit snapshots the target of a file-writing tool so the edit
-// can be undone. It is a no-op for other tools or when no manager is set.
-func (a *Agent) checkpointBeforeEdit(tc types.ToolCall) error {
+// can be undone. It returns nil for other tools or when no manager is set.
+func (a *Agent) checkpointBeforeEdit(tc types.ToolCall) (*editing.Checkpoint, error) {
 	if a.checkpoints == nil || (tc.Function.Name != "write_file" && tc.Function.Name != "edit_file") {
-		return nil
+		return nil, nil
 	}
 	var args struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil || args.Path == "" {
-		return nil // the tool itself will report the bad arguments
+		return nil, nil // the tool itself will report the bad arguments
 	}
-	cp, err := a.checkpoints.Create("before "+tc.Function.Name+" "+args.Path, []string{args.Path})
-	if err != nil {
-		return err
-	}
-	a.emit(Event{Type: EventCheckpoint, Tool: tc.Function.Name, Message: args.Path, Result: cp.ID})
-	return nil
+	return a.checkpoints.Create("before "+tc.Function.Name+" "+args.Path, []string{args.Path})
 }
 
 func (a *Agent) emit(e Event) {
+	if e.Type == EventApproval {
+		// Never drop this one: the UI needs it to show the y/n prompt.
+		a.events <- e
+		return
+	}
 	select {
 	case a.events <- e:
 	default:
