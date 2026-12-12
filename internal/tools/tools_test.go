@@ -160,3 +160,19 @@ func call(t *testing.T, name string, args map[string]any) types.ToolCall {
 	}
 	return types.ToolCall{ID: "1", Type: "function", Function: types.ToolCallFunction{Name: name, Arguments: string(raw)}}
 }
+
+func TestReadFileRejectsOutOfRangeLines(t *testing.T) {
+	reg := tools.New()
+	path := filepath.Join(t.TempDir(), "short.txt")
+	os.WriteFile(path, []byte("a\nb\n"), 0o644)
+
+	for _, args := range []map[string]any{
+		{"path": path, "start_line": 50},
+		{"path": path, "start_line": 2, "end_line": 1},
+	} {
+		res := reg.Execute(context.Background(), call(t, "read_file", args))
+		if !res.IsError {
+			t.Errorf("args %v: want an error result, got %q", args, res.Content)
+		}
+	}
+}

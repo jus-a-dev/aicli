@@ -115,6 +115,9 @@ func readFileTool() (types.Tool, Handler) {
 		if e, ok := args["end_line"].(float64); ok && e > 0 && int(e) < end {
 			end = int(e)
 		}
+		if start >= len(lines) || start >= end {
+			return "", fmt.Errorf("read_file: line range %d-%d is outside the file (%d lines)", start+1, end, len(lines))
+		}
 		return strings.Join(lines[start:end], "\n"), nil
 	}
 	return tool, handler
@@ -345,6 +348,9 @@ func runCommandTool() (types.Tool, Handler) {
 			result = result[:8192] + "\n...(truncated)"
 		}
 		if err != nil {
+			if cmd.ProcessState == nil { // the shell never started
+				return "", fmt.Errorf("run_command: %w", err)
+			}
 			return fmt.Sprintf("exit code: %v\n%s", cmd.ProcessState.ExitCode(), result), nil
 		}
 		return result, nil
