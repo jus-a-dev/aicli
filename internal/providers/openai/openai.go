@@ -262,9 +262,10 @@ func (p *Provider) convertResponse(r *chatCompletionResponse) *types.CompletionR
 		return &types.CompletionResponse{}
 	}
 	ch := r.Choices[0]
+	text, _ := ch.Message.Content.(string) // null on tool-call turns
 	msg := types.Message{
 		Role:    types.RoleAssistant,
-		Content: fmt.Sprintf("%v", ch.Message.Content),
+		Content: text,
 	}
 	for _, tc := range ch.Message.ToolCalls {
 		msg.ToolCalls = append(msg.ToolCalls, types.ToolCall{

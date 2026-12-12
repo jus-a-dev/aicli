@@ -124,7 +124,11 @@ func (s *Session) Stream(ctx context.Context) (<-chan types.StreamEvent, error) 
 			}
 		}
 
-		// Append completed assistant message to history.
+		// Append completed assistant message to history, unless the stream
+		// was cancelled or failed before producing anything.
+		if sb.Len() == 0 && len(toolCalls) == 0 {
+			return
+		}
 		s.messages = append(s.messages, types.Message{
 			Role:      types.RoleAssistant,
 			Content:   sb.String(),

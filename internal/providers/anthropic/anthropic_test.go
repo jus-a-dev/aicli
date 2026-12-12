@@ -1,7 +1,9 @@
 package anthropic
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Devn913/aicli/pkg/types"
@@ -76,5 +78,35 @@ func TestConvertMessagesHandlesInvalidArguments(t *testing.T) {
 	blocks := msgs[0].Content.([]contentBlock)
 	if string(blocks[0].Input.(json.RawMessage)) != "{}" {
 		t.Errorf("empty arguments should become {}, got %s", blocks[0].Input)
+	}
+}
+
+func TestConvertMessagesDropsEmptyAssistantText(t *testing.T) {
+	_, msgs := convertMessages([]types.Message{
+		{Role: types.RoleUser, Content: "first"},
+		{Role: types.RoleAssistant, Content: ""}, // e.g. a cancelled stream
+		{Role: types.RoleUser, Content: "second"},
+	})
+	for _, m := range msgs {
+		if m.Role == "assistant" {
+			t.Fatalf("empty assistant turn must not be sent: %+v", msgs)
+		}
+	}
+}
+
+func TestReadSSEStreamReportsErrorEvent(t *testing.T) {
+	body := "event: error\n" +
+		`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n"
+	ch := make(chan types.StreamEvent, 4)
+	New("key", "claude-test").readSSEStream(context.Background(), strings.NewReader(body), ch)
+	close(ch)
+	var got error
+	for e := range ch {
+		if e.Err != nil {
+			got = e.Err
+		}
+	}
+	if got == nil || !strings.Contains(got.Error(), "overloaded_error") {
+		t.Fatalf("want an overloaded_error, got %v", got)
 	}
 }

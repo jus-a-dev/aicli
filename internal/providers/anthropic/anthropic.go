@@ -215,7 +215,10 @@ func convertMessages(in []types.Message) (string, []anthMessage) {
 			out = append(out, anthMessage{Role: "user", Content: []contentBlock{block}})
 		case types.RoleAssistant:
 			if len(m.ToolCalls) == 0 {
-				out = append(out, anthMessage{Role: "assistant", Content: m.Content})
+				// Anthropic rejects empty assistant turns (e.g. a cancelled stream).
+				if strings.TrimSpace(m.Content) != "" {
+					out = append(out, anthMessage{Role: "assistant", Content: m.Content})
+				}
 				continue
 			}
 			var blocks []contentBlock
@@ -271,6 +274,10 @@ type sseEvent struct {
 	Type  string    `json:"type"`
 	Index int       `json:"index"`
 	Delta *sseDelta `json:"delta,omitempty"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 type sseDelta struct {
@@ -310,6 +317,13 @@ func (p *Provider) readSSEStream(ctx context.Context, body io.Reader, ch chan<- 
 			}
 		case "message_stop":
 			ch <- types.StreamEvent{Done: true}
+			return
+		case "error":
+			msg := "unknown stream error"
+			if evt.Error != nil {
+				msg = evt.Error.Type + ": " + evt.Error.Message
+			}
+			ch <- types.StreamEvent{Err: fmt.Errorf("anthropic: %s", msg)}
 			return
 		}
 	}
