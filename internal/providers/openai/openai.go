@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	
 	"github.com/Devn913/aicli/pkg/types"
 )
 
@@ -145,17 +144,17 @@ func (p *Provider) setHeaders(req *http.Request) {
 
 // chatRequest is the OpenAI request body.
 type chatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []oaiMessage    `json:"messages"`
-	Tools       []oaiTool       `json:"tools,omitempty"`
-	Stream      bool            `json:"stream,omitempty"`
-	MaxTokens   int             `json:"max_tokens,omitempty"`
-	Temperature float64         `json:"temperature,omitempty"`
+	Model       string       `json:"model"`
+	Messages    []oaiMessage `json:"messages"`
+	Tools       []oaiTool    `json:"tools,omitempty"`
+	Stream      bool         `json:"stream,omitempty"`
+	MaxTokens   int          `json:"max_tokens,omitempty"`
+	Temperature float64      `json:"temperature,omitempty"`
 }
 
 type oaiMessage struct {
-	Role       string       `json:"role"`
-	Content    any          `json:"content"` // string or null
+	Role       string        `json:"role"`
+	Content    any           `json:"content"` // string or null
 	ToolCalls  []oaiToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 	Name       string        `json:"name,omitempty"`
@@ -178,8 +177,8 @@ type oaiTool struct {
 }
 
 type oaiFunction struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
 	Parameters  types.JSONSchema `json:"parameters"`
 }
 
