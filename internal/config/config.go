@@ -28,7 +28,7 @@ type ProviderConfig struct {
 
 // ProviderOptions are per-provider settings.
 type ProviderOptions struct {
-	APIKey      string  `toml:"api_key"`   // also read from env
+	APIKey      string  `toml:"api_key"` // also read from env
 	BaseURL     string  `toml:"base_url"`
 	Model       string  `toml:"model"`
 	MaxTokens   int     `toml:"max_tokens"`
@@ -47,31 +47,31 @@ type UIConfig struct {
 
 // AgentConfig controls autonomous agent behaviour.
 type AgentConfig struct {
-	AutoApprove    bool `toml:"auto_approve"`
-	MaxIterations  int  `toml:"max_iterations"`
-	MaxCostUSD     float64 `toml:"max_cost_usd"`
-	ConfirmDangerous bool `toml:"confirm_dangerous"`
+	AutoApprove      bool    `toml:"auto_approve"`
+	MaxIterations    int     `toml:"max_iterations"`
+	MaxCostUSD       float64 `toml:"max_cost_usd"`
+	ConfirmDangerous bool    `toml:"confirm_dangerous"`
 }
 
 // EditingConfig controls file editing behaviour.
 type EditingConfig struct {
-	AutoCommit    bool   `toml:"auto_commit"`
-	DiffPreview   bool   `toml:"diff_preview"`
-	BackupOnEdit  bool   `toml:"backup_on_edit"`
-	MaxFileBytes  int64  `toml:"max_file_bytes"`
+	AutoCommit   bool  `toml:"auto_commit"`
+	DiffPreview  bool  `toml:"diff_preview"`
+	BackupOnEdit bool  `toml:"backup_on_edit"`
+	MaxFileBytes int64 `toml:"max_file_bytes"`
 }
 
 // MemoryConfig controls the memory subsystem.
 type MemoryConfig struct {
-	SessionDB     string `toml:"session_db"`   // path to SQLite file
+	SessionDB     string `toml:"session_db"`     // path to SQLite file
 	ProjectMemory string `toml:"project_memory"` // filename, default AICLI.md
 	UserMemory    string `toml:"user_memory"`    // path to user memory file
 }
 
 // SecurityConfig controls security settings.
 type SecurityConfig struct {
-	ScanSecrets    bool     `toml:"scan_secrets"`
-	AuditLog       string   `toml:"audit_log"`       // path; empty = disabled
+	ScanSecrets     bool     `toml:"scan_secrets"`
+	AuditLog        string   `toml:"audit_log"`        // path; empty = disabled
 	AllowedCommands []string `toml:"allowed_commands"` // empty = allow all
 	BlockedCommands []string `toml:"blocked_commands"`
 }
@@ -208,13 +208,13 @@ func findProjectConfig() (string, bool) {
 // applyEnvOverrides reads well-known environment variables into cfg.
 func applyEnvOverrides(cfg *Config) {
 	envMap := map[string]func(string){
-		"AICLI_PROVIDER":        func(v string) { cfg.Provider.Default = v },
-		"OPENAI_API_KEY":        func(v string) { setProviderKey(cfg, "openai", v) },
-		"ANTHROPIC_API_KEY":     func(v string) { setProviderKey(cfg, "anthropic", v) },
-		"GEMINI_API_KEY":        func(v string) { setProviderKey(cfg, "gemini", v) },
-		"OPENROUTER_API_KEY":    func(v string) { setProviderKey(cfg, "openrouter", v) },
-		"AICLI_MODEL":           func(v string) { setActiveModel(cfg, v) },
-		"AICLI_AUTO_APPROVE":    func(v string) { cfg.Agent.AutoApprove = v == "1" || v == "true" },
+		"AICLI_PROVIDER":     func(v string) { cfg.Provider.Default = v },
+		"OPENAI_API_KEY":     func(v string) { setProviderKey(cfg, "openai", v) },
+		"ANTHROPIC_API_KEY":  func(v string) { setProviderKey(cfg, "anthropic", v) },
+		"GEMINI_API_KEY":     func(v string) { setProviderKey(cfg, "gemini", v) },
+		"OPENROUTER_API_KEY": func(v string) { setProviderKey(cfg, "openrouter", v) },
+		"AICLI_MODEL":        func(v string) { setActiveModel(cfg, v) },
+		"AICLI_AUTO_APPROVE": func(v string) { cfg.Agent.AutoApprove = v == "1" || v == "true" },
 	}
 	for env, setter := range envMap {
 		if v := os.Getenv(env); v != "" {
@@ -238,6 +238,9 @@ func setActiveModel(cfg *Config, model string) {
 		cfg.Providers[cfg.Provider.Default] = opts
 	}
 }
+
+// SetActiveModel changes the model of the active provider.
+func (c *Config) SetActiveModel(model string) { setActiveModel(c, model) }
 
 // ActiveProvider returns the ProviderOptions for the currently selected provider.
 func (c *Config) ActiveProvider() (string, ProviderOptions, error) {

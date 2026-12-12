@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	
 	"github.com/Devn913/aicli/internal/providers"
 	"github.com/Devn913/aicli/pkg/types"
 )
@@ -46,6 +45,9 @@ func NewSession(id string, p providers.Provider, maxTokens int, temperature floa
 
 // SetSystemPrompt overrides the default system prompt.
 func (s *Session) SetSystemPrompt(prompt string) { s.systemPrompt = prompt }
+
+// SetProvider swaps the LLM backend while keeping the conversation history.
+func (s *Session) SetProvider(p providers.Provider) { s.provider = p }
 
 // SetTools registers tools available to the LLM in this session.
 func (s *Session) SetTools(tools []types.Tool) { s.tools = tools }
