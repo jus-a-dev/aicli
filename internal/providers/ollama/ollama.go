@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	
 	"github.com/Devn913/aicli/pkg/types"
 )
 
@@ -35,8 +34,8 @@ func New(baseURL, model string) *Provider {
 	}
 }
 
-func (p *Provider) Name() string          { return "ollama" }
-func (p *Provider) MaxContextLength() int { return 8192 }
+func (p *Provider) Name() string               { return "ollama" }
+func (p *Provider) MaxContextLength() int      { return 8192 }
 func (p *Provider) TokenCount(text string) int { return len(text) / 4 }
 
 func (p *Provider) Models(ctx context.Context) ([]types.ModelInfo, error) {
@@ -80,30 +79,51 @@ func (p *Provider) Ping(ctx context.Context) error {
 
 // ollamaRequest uses Ollama's /api/chat endpoint (OpenAI-compatible messages format).
 type ollamaRequest struct {
-	Model    string      `json:"model"`
-	Messages []oaiMsg    `json:"messages"`
-	Stream   bool        `json:"stream"`
-	Options  ollamaOpts  `json:"options,omitempty"`
+	Model    string       `json:"model"`
+	Messages []oaiMsg     `json:"messages"`
+	Tools    []ollamaTool `json:"tools,omitempty"`
+	Stream   bool         `json:"stream"`
+	Options  ollamaOpts   `json:"options,omitempty"`
 }
 
 type oaiMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role      string           `json:"role"`
+	Content   string           `json:"content"`
+	ToolCalls []ollamaToolCall `json:"tool_calls,omitempty"`
+	ToolName  string           `json:"tool_name,omitempty"`
+}
+
+type ollamaTool struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string           `json:"name"`
+		Description string           `json:"description"`
+		Parameters  types.JSONSchema `json:"parameters"`
+	} `json:"function"`
+}
+
+// ollamaToolCall is Ollama's tool call shape: arguments are a JSON object, not a string.
+type ollamaToolCall struct {
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
 }
 
 type ollamaOpts struct {
-	NumPredict int     `json:"num_predict,omitempty"`
+	NumPredict  int     `json:"num_predict,omitempty"`
 	Temperature float64 `json:"temperature,omitempty"`
 }
 
 type ollamaResponse struct {
 	Message struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
+		Role      string           `json:"role"`
+		Content   string           `json:"content"`
+		ToolCalls []ollamaToolCall `json:"tool_calls"`
 	} `json:"message"`
-	Done               bool   `json:"done"`
-	PromptEvalCount    int    `json:"prompt_eval_count"`
-	EvalCount          int    `json:"eval_count"`
+	Done            bool `json:"done"`
+	PromptEvalCount int  `json:"prompt_eval_count"`
+	EvalCount       int  `json:"eval_count"`
 }
 
 func (p *Provider) Complete(ctx context.Context, req types.CompletionRequest) (*types.CompletionResponse, error) {
@@ -132,12 +152,17 @@ func (p *Provider) Complete(ctx context.Context, req types.CompletionRequest) (*
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("ollama: decode: %w", err)
 	}
+	stop := "stop"
+	if len(result.Message.ToolCalls) > 0 {
+		stop = "tool_calls"
+	}
 	return &types.CompletionResponse{
 		Message: types.Message{
-			Role:    types.RoleAssistant,
-			Content: result.Message.Content,
+			Role:      types.RoleAssistant,
+			Content:   result.Message.Content,
+			ToolCalls: fromOllamaToolCalls(result.Message.ToolCalls),
 		},
-		StopReason: "stop",
+		StopReason: stop,
 		Usage: types.TokenUsage{
 			InputTokens:  result.PromptEvalCount,
 			OutputTokens: result.EvalCount,
@@ -186,6 +211,10 @@ func (p *Provider) Stream(ctx context.Context, req types.CompletionRequest) (<-c
 			if chunk.Message.Content != "" {
 				ch <- types.StreamEvent{Delta: chunk.Message.Content}
 			}
+			for _, tc := range fromOllamaToolCalls(chunk.Message.ToolCalls) {
+				tc := tc
+				ch <- types.StreamEvent{ToolCall: &tc}
+			}
 			if chunk.Done {
 				ch <- types.StreamEvent{Done: true}
 				return
@@ -205,7 +234,20 @@ func (p *Provider) buildRequest(req types.CompletionRequest, stream bool) ([]byt
 			msgs = append([]oaiMsg{{Role: "system", Content: m.Content}}, msgs...)
 			continue
 		}
-		msgs = append(msgs, oaiMsg{Role: string(m.Role), Content: m.Content})
+		msg := oaiMsg{Role: string(m.Role), Content: m.Content}
+		if m.Role == types.RoleTool {
+			msg.ToolName = m.Name
+		}
+		for _, tc := range m.ToolCalls {
+			var call ollamaToolCall
+			call.Function.Name = tc.Function.Name
+			call.Function.Arguments = json.RawMessage(tc.Function.Arguments)
+			if !json.Valid(call.Function.Arguments) {
+				call.Function.Arguments = json.RawMessage("{}")
+			}
+			msg.ToolCalls = append(msg.ToolCalls, call)
+		}
+		msgs = append(msgs, msg)
 	}
 	body := ollamaRequest{
 		Model:    p.model,
@@ -216,5 +258,31 @@ func (p *Provider) buildRequest(req types.CompletionRequest, stream bool) ([]byt
 			Temperature: req.Temperature,
 		},
 	}
+	for _, t := range req.Tools {
+		var tool ollamaTool
+		tool.Type = "function"
+		tool.Function.Name = t.Name
+		tool.Function.Description = t.Description
+		tool.Function.Parameters = t.Parameters
+		body.Tools = append(body.Tools, tool)
+	}
 	return json.Marshal(body)
+}
+
+// fromOllamaToolCalls converts Ollama tool calls, which carry no IDs, into
+// provider-neutral calls with synthetic IDs so results can be matched up.
+func fromOllamaToolCalls(calls []ollamaToolCall) []types.ToolCall {
+	out := make([]types.ToolCall, 0, len(calls))
+	for i, c := range calls {
+		args := string(c.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		out = append(out, types.ToolCall{
+			ID:       fmt.Sprintf("call_%d", i),
+			Type:     "function",
+			Function: types.ToolCallFunction{Name: c.Function.Name, Arguments: args},
+		})
+	}
+	return out
 }

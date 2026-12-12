@@ -12,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	
 	"github.com/Devn913/aicli/pkg/types"
 )
 
 const (
-	baseURL        = "https://api.anthropic.com/v1"
+	baseURL          = "https://api.anthropic.com/v1"
 	anthropicVersion = "2023-06-01"
 )
 
@@ -37,8 +36,8 @@ func New(apiKey, model string) *Provider {
 	}
 }
 
-func (p *Provider) Name() string          { return "anthropic" }
-func (p *Provider) MaxContextLength() int { return 200000 }
+func (p *Provider) Name() string               { return "anthropic" }
+func (p *Provider) MaxContextLength() int      { return 200000 }
 func (p *Provider) TokenCount(text string) int { return len(text) / 4 }
 
 func (p *Provider) Models(_ context.Context) ([]types.ModelInfo, error) {
@@ -122,12 +121,12 @@ func (p *Provider) Stream(ctx context.Context, req types.CompletionRequest) (<-c
 // --- internal types ---
 
 type messagesRequest struct {
-	Model     string       `json:"model"`
+	Model     string        `json:"model"`
 	Messages  []anthMessage `json:"messages"`
-	System    string       `json:"system,omitempty"`
-	Tools     []anthTool   `json:"tools,omitempty"`
-	MaxTokens int          `json:"max_tokens"`
-	Stream    bool         `json:"stream,omitempty"`
+	System    string        `json:"system,omitempty"`
+	Tools     []anthTool    `json:"tools,omitempty"`
+	MaxTokens int           `json:"max_tokens"`
+	Stream    bool          `json:"stream,omitempty"`
 }
 
 type anthMessage struct {
@@ -136,16 +135,19 @@ type anthMessage struct {
 }
 
 type contentBlock struct {
-	Type  string `json:"type"`
-	Text  string `json:"text,omitempty"`
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Input any    `json:"input,omitempty"`
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Input     any    `json:"input,omitempty"`
+	ToolUseID string `json:"tool_use_id,omitempty"`
+	Content   string `json:"content,omitempty"`
+	IsError   bool   `json:"is_error,omitempty"`
 }
 
 type anthTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
 	InputSchema types.JSONSchema `json:"input_schema"`
 }
 
@@ -165,19 +167,7 @@ func (p *Provider) setHeaders(req *http.Request) {
 }
 
 func (p *Provider) buildRequest(req types.CompletionRequest, stream bool) ([]byte, error) {
-	var system string
-	var msgs []anthMessage
-
-	for _, m := range req.Messages {
-		if m.Role == types.RoleSystem {
-			system = m.Content
-			continue
-		}
-		msgs = append(msgs, anthMessage{
-			Role:    string(m.Role),
-			Content: m.Content,
-		})
-	}
+	system, msgs := convertMessages(req.Messages)
 	if req.SystemPrompt != "" && system == "" {
 		system = req.SystemPrompt
 	}
@@ -202,6 +192,52 @@ func (p *Provider) buildRequest(req types.CompletionRequest, stream bool) ([]byt
 		})
 	}
 	return json.Marshal(body)
+}
+
+// convertMessages maps the provider-neutral history onto Anthropic's format:
+// assistant tool calls become tool_use blocks, and tool results become
+// tool_result blocks inside a user turn (consecutive results share one turn).
+func convertMessages(in []types.Message) (string, []anthMessage) {
+	var system string
+	var out []anthMessage
+	for _, m := range in {
+		switch m.Role {
+		case types.RoleSystem:
+			system = m.Content
+		case types.RoleTool:
+			block := contentBlock{Type: "tool_result", ToolUseID: m.ToolCallID, Content: m.Content}
+			if n := len(out); n > 0 && out[n-1].Role == "user" {
+				if blocks, ok := out[n-1].Content.([]contentBlock); ok && len(blocks) > 0 && blocks[0].Type == "tool_result" {
+					out[n-1].Content = append(blocks, block)
+					continue
+				}
+			}
+			out = append(out, anthMessage{Role: "user", Content: []contentBlock{block}})
+		case types.RoleAssistant:
+			if len(m.ToolCalls) == 0 {
+				// Anthropic rejects empty assistant turns (e.g. a cancelled stream).
+				if strings.TrimSpace(m.Content) != "" {
+					out = append(out, anthMessage{Role: "assistant", Content: m.Content})
+				}
+				continue
+			}
+			var blocks []contentBlock
+			if m.Content != "" {
+				blocks = append(blocks, contentBlock{Type: "text", Text: m.Content})
+			}
+			for _, tc := range m.ToolCalls {
+				input := json.RawMessage(tc.Function.Arguments)
+				if !json.Valid(input) || len(input) == 0 {
+					input = json.RawMessage("{}")
+				}
+				blocks = append(blocks, contentBlock{Type: "tool_use", ID: tc.ID, Name: tc.Function.Name, Input: input})
+			}
+			out = append(out, anthMessage{Role: "assistant", Content: blocks})
+		default:
+			out = append(out, anthMessage{Role: string(m.Role), Content: m.Content})
+		}
+	}
+	return system, out
 }
 
 func (p *Provider) convertResponse(r *messagesResponse) *types.CompletionResponse {
@@ -235,9 +271,13 @@ func (p *Provider) convertResponse(r *messagesResponse) *types.CompletionRespons
 
 // SSE event types Anthropic uses.
 type sseEvent struct {
-	Type  string          `json:"type"`
-	Index int             `json:"index"`
-	Delta *sseDelta       `json:"delta,omitempty"`
+	Type  string    `json:"type"`
+	Index int       `json:"index"`
+	Delta *sseDelta `json:"delta,omitempty"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 type sseDelta struct {
@@ -277,6 +317,13 @@ func (p *Provider) readSSEStream(ctx context.Context, body io.Reader, ch chan<- 
 			}
 		case "message_stop":
 			ch <- types.StreamEvent{Done: true}
+			return
+		case "error":
+			msg := "unknown stream error"
+			if evt.Error != nil {
+				msg = evt.Error.Type + ": " + evt.Error.Message
+			}
+			ch <- types.StreamEvent{Err: fmt.Errorf("anthropic: %s", msg)}
 			return
 		}
 	}

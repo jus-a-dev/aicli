@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,5 +113,66 @@ func TestUnknownTool(t *testing.T) {
 	})
 	if !result.IsError {
 		t.Error("expected error for unknown tool")
+	}
+}
+
+func TestEditFileReplacesUniqueBlock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.go")
+	os.WriteFile(path, []byte("package main\n\nfunc add(a, b int) int { return a - b }\n"), 0o644)
+
+	res := tools.New().Execute(context.Background(), call(t, "edit_file", map[string]any{
+		"path": path, "search": "return a - b", "replace": "return a + b",
+	}))
+	if res.IsError {
+		t.Fatalf("edit_file failed: %s", res.Content)
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "return a + b") {
+		t.Errorf("edit not applied: %q", got)
+	}
+}
+
+func TestEditFileRejectsMissingAndAmbiguousSearch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dup.txt")
+	os.WriteFile(path, []byte("x = 1\nx = 1\n"), 0o644)
+	reg := tools.New()
+
+	for name, search := range map[string]string{"missing": "y = 2", "ambiguous": "x = 1", "empty": ""} {
+		res := reg.Execute(context.Background(), call(t, "edit_file", map[string]any{
+			"path": path, "search": search, "replace": "z",
+		}))
+		if !res.IsError {
+			t.Errorf("%s search should fail, got %q", name, res.Content)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "x = 1\nx = 1\n" {
+		t.Errorf("file must be unchanged after failed edits, got %q", got)
+	}
+}
+
+func call(t *testing.T, name string, args map[string]any) types.ToolCall {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return types.ToolCall{ID: "1", Type: "function", Function: types.ToolCallFunction{Name: name, Arguments: string(raw)}}
+}
+
+func TestReadFileRejectsOutOfRangeLines(t *testing.T) {
+	reg := tools.New()
+	path := filepath.Join(t.TempDir(), "short.txt")
+	os.WriteFile(path, []byte("a\nb\n"), 0o644)
+
+	for _, args := range []map[string]any{
+		{"path": path, "start_line": 50},
+		{"path": path, "start_line": 2, "end_line": 1},
+	} {
+		res := reg.Execute(context.Background(), call(t, "read_file", args))
+		if !res.IsError {
+			t.Errorf("args %v: want an error result, got %q", args, res.Content)
+		}
 	}
 }

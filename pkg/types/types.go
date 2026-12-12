@@ -13,11 +13,11 @@ const (
 
 // Message is a single conversation turn.
 type Message struct {
-	Role       Role        `json:"role"`
-	Content    string      `json:"content"`
-	ToolCalls  []ToolCall  `json:"tool_calls,omitempty"`
-	ToolCallID string      `json:"tool_call_id,omitempty"`
-	Name       string      `json:"name,omitempty"`
+	Role       Role       `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Name       string     `json:"name,omitempty"`
 }
 
 // ToolCall represents an LLM-requested tool invocation.
@@ -47,7 +47,7 @@ type JSONSchema struct {
 	Required    []string              `json:"required,omitempty"`
 	Items       *JSONSchema           `json:"items,omitempty"`
 	Enum        []any                 `json:"enum,omitempty"`
-	Description string               `json:"description,omitempty"`
+	Description string                `json:"description,omitempty"`
 }
 
 // StreamEvent is a single chunk from a streaming LLM response.
@@ -85,10 +85,10 @@ type ModelInfo struct {
 
 // CompletionRequest is the normalized request sent to any LLM provider.
 type CompletionRequest struct {
-	Messages     []Message
-	Tools        []Tool
-	MaxTokens    int
-	Temperature  float64
+	Messages    []Message
+	Tools       []Tool
+	MaxTokens   int
+	Temperature float64
 	// SystemPrompt is prepended as a system message if Messages[0].Role != system.
 	SystemPrompt string
 }

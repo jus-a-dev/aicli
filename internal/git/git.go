@@ -58,10 +58,14 @@ func AddAndCommit(ctx context.Context, paths []string, message string) error {
 		if err := Add(ctx, paths...); err != nil {
 			return fmt.Errorf("git add: %w", err)
 		}
-	} else {
-		if _, err := run(ctx, "git", "add", "-A"); err != nil {
-			return fmt.Errorf("git add all: %w", err)
-		}
+		// Commit only these paths so anything the user staged separately
+		// stays out of the commit.
+		args := append([]string{"commit", "-m", message, "--"}, paths...)
+		_, err := run(ctx, "git", args...)
+		return err
+	}
+	if _, err := run(ctx, "git", "add", "-A"); err != nil {
+		return fmt.Errorf("git add all: %w", err)
 	}
 	_, err := Commit(ctx, message)
 	return err

@@ -7,6 +7,24 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ---
 
+## [Unreleased]
+
+### Added
+- `edit_file` tool: exact SEARCH/REPLACE edits that must match once.
+- y/n approval prompt in the TUI before `write_file`, `edit_file` and `run_command`.
+- `/commit` commits only the files the agent changed; `/model` switches models mid-session.
+- Agent tests (scripted provider), checkpoint tests, Anthropic and Ollama request tests.
+
+### Fixed
+- TUI chat replies now actually stream into the conversation view.
+- `/agent` progress is shown instead of being discarded.
+- Checkpoints are created before every agent edit, so `/undo` works; empty files are no longer deleted on restore.
+- Anthropic tool calls use `tool_use` / `tool_result` blocks; Ollama receives tool definitions and returns tool calls.
+- CI: Go version read from `go.mod`, golangci-lint v2 config, GoReleaser no longer pushes to a missing Homebrew tap.
+
+### Removed
+- Unused dependencies (cobra, keyring, sqlite, tiktoken-go).
+
 ## [0.1.0] — 2026-07-08
 
 ### Initial MVP release

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	
 	"github.com/Devn913/aicli/internal/providers"
 	"github.com/Devn913/aicli/pkg/types"
 )
@@ -46,6 +45,9 @@ func NewSession(id string, p providers.Provider, maxTokens int, temperature floa
 
 // SetSystemPrompt overrides the default system prompt.
 func (s *Session) SetSystemPrompt(prompt string) { s.systemPrompt = prompt }
+
+// SetProvider swaps the LLM backend while keeping the conversation history.
+func (s *Session) SetProvider(p providers.Provider) { s.provider = p }
 
 // SetTools registers tools available to the LLM in this session.
 func (s *Session) SetTools(tools []types.Tool) { s.tools = tools }
@@ -122,7 +124,11 @@ func (s *Session) Stream(ctx context.Context) (<-chan types.StreamEvent, error) 
 			}
 		}
 
-		// Append completed assistant message to history.
+		// Append completed assistant message to history, unless the stream
+		// was cancelled or failed before producing anything.
+		if sb.Len() == 0 && len(toolCalls) == 0 {
+			return
+		}
 		s.messages = append(s.messages, types.Message{
 			Role:      types.RoleAssistant,
 			Content:   sb.String(),
@@ -161,7 +167,7 @@ func (s *Session) maybeCompact() {
 		if m.Role == types.RoleSystem {
 			continue
 		}
-		summary.WriteString(fmt.Sprintf("[%s]: %s\n", m.Role, truncate(m.Content, 200)))
+		fmt.Fprintf(&summary, "[%s]: %s\n", m.Role, truncate(m.Content, 200))
 	}
 
 	compressed := []types.Message{

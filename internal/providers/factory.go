@@ -24,6 +24,11 @@ func BuildRegistry(cfg *config.Config) (*Registry, error) {
 	return reg, nil
 }
 
+// Build creates a single provider from its config options.
+func Build(name string, opts config.ProviderOptions) (Provider, error) {
+	return buildProvider(name, opts)
+}
+
 func buildProvider(name string, opts config.ProviderOptions) (Provider, error) {
 	switch name {
 	case "openai":

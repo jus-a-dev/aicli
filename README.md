@@ -21,10 +21,10 @@
 ## Features
 
 - 🤖 **Multi-model** — OpenAI, Anthropic Claude, Google Gemini, Ollama (local), OpenRouter, and any OpenAI-compatible API
-- 🌿 **Git-native** — every AI edit creates a checkpoint; `/undo` reverts instantly
+- 🌿 **Git-native** — every agent edit is checkpointed; `/undo` reverts it and `/commit` commits only the files the agent changed
 - 🛡️ **Privacy-first** — run fully local with Ollama; no forced telemetry
-- 🤖 **Agent mode** — autonomous plan→execute→reflect loop with human-in-the-loop approval
-- 🔧 **Built-in tools** — read/write files, run commands, search code, fetch URLs
+- 🤖 **Agent mode** — tool-calling loop with a y/n approval prompt before file edits and shell commands
+- 🔧 **Built-in tools** — read/write/edit files, list directories, search code, run commands, fetch URLs
 - ⚡ **Fast** — single Go binary, no runtime dependencies
 - 🖥️ **Cross-platform** — Linux, macOS, Windows
 
@@ -195,19 +195,26 @@ Flags:
 | `/add <file>` | Add file to conversation context |
 | `/drop <file>` | Remove file from context |
 | `/clear` | Clear conversation history |
-| `/undo` | Restore last checkpoint (revert AI edits) |
+| `/undo` | Restore the latest checkpoint; repeat to step further back |
 | `/diff` | Show git diff |
-| `/commit [msg]` | Git commit AI changes |
+| `/commit [msg]` | Commit only the files the agent changed this session |
 | `/tokens` | Show token usage for this session |
 | `/agent <task>` | Run autonomous agent task |
-| `/model <name>` | Switch model mid-session |
+| `/model <name>` | Switch the active provider's model mid-session |
 | `/help` | Show all commands |
 
 ---
 
 ## Agent Mode
 
-Agent mode runs a plan→execute→reflect loop. The agent can read/write files, run commands, and search code to complete multi-step tasks.
+Agent mode runs a tool-calling loop (capped by `max_iterations`) with OpenAI-compatible, Anthropic and Ollama models. The agent can read, write and edit files, run commands and search code to complete multi-step tasks; its progress streams into the chat view.
+
+| Tool | Approval | Notes |
+|---|---|---|
+| `read_file`, `list_directory`, `search_files`, `web_fetch` | no | read-only |
+| `edit_file` | yes | exact SEARCH/REPLACE; the search block must match exactly once |
+| `write_file` | yes | atomic write (temp file + rename) |
+| `run_command` | yes | 60 s timeout |
 
 ```bash
 # From CLI
@@ -219,16 +226,16 @@ aicli
 /agent write tests for all untested functions in src/services/
 ```
 
-By default, the agent asks for confirmation before writing files or running shell commands (`confirm_dangerous = true`).
+By default, the agent pauses before `write_file`, `edit_file` and `run_command`: press `y` to allow or `n`/`esc` to deny (`confirm_dangerous = true`). Set `auto_approve = true` or `AICLI_AUTO_APPROVE=1` to skip the prompt.
 
 ---
 
 ## Safety
 
-- **Checkpoints**: before any file edit, a checkpoint is saved in `.aicli/checkpoints/`. Use `/undo` to revert.
-- **Confirmation**: review write and run_command actions carefully before approving them in agent mode.
-- **No secrets in config**: API keys go in env vars or system keychain — never in `.aicli/config.toml`.
-- **Secret scanning**: aicli warns before sending file content containing detected credentials to an LLM.
+- **Checkpoints**: before the agent edits a file, a checkpoint is saved in `.aicli/checkpoints/`. Use `/undo` to revert.
+- **Confirmation**: file edits and shell commands need a y/n approval unless you turn on `auto_approve`.
+- **No secrets in config**: put API keys in environment variables, never in `.aicli/config.toml`.
+- **Not yet implemented**: secret scanning and command allow/block lists are config fields only (see the roadmap).
 
 ---
 

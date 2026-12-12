@@ -13,8 +13,8 @@ import (
 type Strategy int
 
 const (
-	StrategyWholeFile    Strategy = iota // Replace entire file content
-	StrategySearchReplace               // Find exact block and replace it
+	StrategyWholeFile     Strategy = iota // Replace entire file content
+	StrategySearchReplace                 // Find exact block and replace it
 )
 
 // Edit describes a single file modification.

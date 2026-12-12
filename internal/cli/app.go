@@ -3,9 +3,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -18,6 +19,7 @@ import (
 	"github.com/Devn913/aicli/internal/chat"
 	"github.com/Devn913/aicli/internal/config"
 	"github.com/Devn913/aicli/internal/editing"
+	"github.com/Devn913/aicli/internal/git"
 	"github.com/Devn913/aicli/internal/providers"
 	"github.com/Devn913/aicli/internal/tools"
 	"github.com/Devn913/aicli/pkg/types"
@@ -30,6 +32,7 @@ var (
 	styleAssistant = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
 	styleSystem    = lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Italic(true)
 	styleTool      = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	styleApproval  = lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Bold(true)
 	styleError     = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
 	styleBorder    = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
@@ -42,22 +45,52 @@ var (
 			Bold(true)
 )
 
+const helpText = `Available commands:
+  /add <file>      Add file to context
+  /drop <file>     Remove file from context
+  /model <name>    Switch model for the active provider
+  /undo            Restore the most recent checkpoint (repeat to go further back)
+  /diff            Show git diff --stat
+  /commit [msg]    Commit the files the agent changed this session
+  /tokens          Show token usage
+  /clear           Clear conversation history
+  /agent <task>    Run an autonomous agent task (asks before write_file/run_command)
+  /exit, /quit     Exit aicli
+
+While the agent waits for approval: y = allow, n/esc = deny.`
+
 // --- messages ---
+
+// Long-running work (streaming, agent runs) runs in a goroutine and reports
+// back through a per-operation channel; waitFor turns the next value on that
+// channel into a tea.Msg, and Update re-subscribes until the work is done.
 
 type streamTokenMsg string
 type streamDoneMsg struct{ err error }
 type agentEventMsg agent.Event
+type agentDoneMsg struct{ err error }
+type infoMsg string
 type errorMsg error
 
+// approvalRequestMsg asks the user to allow or deny a tool call.
+// The agent goroutine blocks until a value is sent on reply.
+type approvalRequestMsg struct {
+	tool  string
+	desc  string
+	reply chan bool
+}
+
+func waitFor(sub <-chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-sub
+		if !ok {
+			return nil
+		}
+		return msg
+	}
+}
+
 // --- model ---
-
-// mode is the current UI mode.
-type mode int
-
-const (
-	modeChat  mode = iota
-	modeAgent
-)
 
 // Model is the root Bubble Tea model.
 type Model struct {
@@ -71,15 +104,20 @@ type Model struct {
 	textarea textarea.Model
 	spinner  spinner.Model
 
-	history  []string // rendered message lines
-	width    int
-	height   int
-	mode     mode
-	loading  bool
-	context  []string // files added via /add
-	tokenUsage types.TokenUsage
-	statusMsg  string
-	cancelFn   context.CancelFunc
+	history   []string // rendered message lines
+	width     int
+	height    int
+	loading   bool
+	context   []string // files added via /add
+	statusMsg string
+
+	sub      chan tea.Msg        // events from the running operation
+	cancelFn context.CancelFunc  // cancels the running operation
+	pending  *approvalRequestMsg // non-nil while waiting for y/n
+	touched  map[string]bool     // files the agent wrote this session
+
+	replyLine int  // history index the streamed reply is written to
+	cancelled bool // esc was pressed; drop late tokens and approvals
 }
 
 // New creates the root model.
@@ -96,31 +134,27 @@ func New(cfg *config.Config, p providers.Provider) *Model {
 
 	vp := viewport.New(80, 20)
 
-	sessionID := fmt.Sprintf("session-%d", os.Getpid())
-	_, opts, _ := cfg.ActiveProvider()
-	session := chat.NewSession(sessionID, p, opts.MaxTokens, opts.Temperature)
-
-	toolReg := tools.New()
-	checkDir := ".aicli/checkpoints"
-
 	return &Model{
 		cfg:      cfg,
 		provider: p,
-		session:  session,
-		toolReg:  toolReg,
-		checkMgr: editing.NewCheckpointManager(checkDir),
+		session:  newSession(cfg, p, "session"),
+		toolReg:  tools.New(),
+		checkMgr: editing.NewCheckpointManager(".aicli/checkpoints"),
 		viewport: vp,
 		textarea: ti,
 		spinner:  sp,
+		touched:  make(map[string]bool),
 	}
+}
+
+func newSession(cfg *config.Config, p providers.Provider, prefix string) *chat.Session {
+	_, opts, _ := cfg.ActiveProvider()
+	return chat.NewSession(fmt.Sprintf("%s-%d", prefix, os.Getpid()), p, opts.MaxTokens, opts.Temperature)
 }
 
 // Init implements tea.Model.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(
-		textarea.Blink,
-		m.spinner.Tick,
-	)
+	return tea.Batch(textarea.Blink, m.spinner.Tick)
 }
 
 // Update implements tea.Model.
@@ -137,12 +171,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.textarea.SetWidth(msg.Width - 2)
 
 	case tea.KeyMsg:
+		if m.pending != nil {
+			return m, m.answerApproval(msg)
+		}
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			if m.cancelFn != nil {
 				m.cancelFn()
 			}
 			return m, tea.Quit
+		case tea.KeyEsc:
+			if m.loading && m.cancelFn != nil {
+				m.cancelFn()
+				m.cancelled = true
+				m.appendHistory(styleSystem.Render("cancelled"))
+				return m, nil
+			}
 		case tea.KeyEnter:
 			if !msg.Alt {
 				return m, m.handleSubmit()
@@ -150,38 +194,52 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case streamTokenMsg:
-		m.appendToLast(string(msg))
-		m.viewport.SetContent(strings.Join(m.history, "\n"))
-		m.viewport.GotoBottom()
-		return m, nil
+		if !m.cancelled {
+			m.appendToReply(string(msg))
+			m.refresh()
+		}
+		return m, waitFor(m.sub)
 
 	case streamDoneMsg:
-		m.loading = false
-		if msg.err != nil {
-			m.appendHistory(styleError.Render("Error: "+msg.err.Error()))
+		m.finish()
+		if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
+			m.appendHistory(styleError.Render("Error: " + msg.err.Error()))
 		}
 		usage := m.session.TokenUsage()
 		m.statusMsg = fmt.Sprintf("tokens: %d in / %d out", usage.InputTokens, usage.OutputTokens)
-		m.viewport.GotoBottom()
 		return m, nil
 
 	case agentEventMsg:
-		return m, m.handleAgentEvent(agent.Event(msg))
+		m.handleAgentEvent(agent.Event(msg))
+		return m, waitFor(m.sub)
+
+	case approvalRequestMsg:
+		if m.cancelled {
+			msg.reply <- false // the run is already cancelled; never prompt
+			return m, waitFor(m.sub)
+		}
+		m.pending = &msg
+		m.appendHistory(styleApproval.Render(fmt.Sprintf("  ? allow %s? [y/n]", msg.desc)))
+		return m, nil // resubscribe after the user answers
+
+	case agentDoneMsg:
+		m.finish()
+		return m, nil
+
+	case infoMsg:
+		m.appendHistory(styleSystem.Render(string(msg)))
+		return m, nil
 
 	case errorMsg:
-		m.loading = false
 		m.appendHistory(styleError.Render("Error: " + msg.Error()))
 		return m, nil
 
 	case spinner.TickMsg:
-		if m.loading {
-			var cmd tea.Cmd
-			m.spinner, cmd = m.spinner.Update(msg)
-			cmds = append(cmds, cmd)
-		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		cmds = append(cmds, cmd)
 	}
 
-	// Update sub-components
 	var taCmd, vpCmd tea.Cmd
 	m.textarea, taCmd = m.textarea.Update(msg)
 	m.viewport, vpCmd = m.viewport.Update(msg)
@@ -196,23 +254,23 @@ func (m *Model) View() string {
 		return "Loading..."
 	}
 
-	// Title bar
 	provName, opts, _ := m.cfg.ActiveProvider()
 	title := styleTitle.Render("⚡ aicli") + styleStatus.Render(
 		fmt.Sprintf("│ %s / %s │ %s", provName, opts.Model, m.statusMsg),
 	)
 
-	// Viewport (conversation)
 	conv := styleBorder.
 		Width(m.width - 2).
 		Height(m.height - 8).
 		Render(m.viewport.View())
 
-	// Input area
 	var inputLabel string
-	if m.loading {
-		inputLabel = m.spinner.View() + " thinking..."
-	} else {
+	switch {
+	case m.pending != nil:
+		inputLabel = styleApproval.Render("approve? y / n")
+	case m.loading:
+		inputLabel = m.spinner.View() + " thinking... (esc to cancel)"
+	default:
 		inputLabel = styleUser.Render("> ")
 	}
 
@@ -220,7 +278,6 @@ func (m *Model) View() string {
 		inputLabel + "\n" + m.textarea.View(),
 	)
 
-	// Context indicator
 	var ctxLine string
 	if len(m.context) > 0 {
 		ctxLine = styleSystem.Render(fmt.Sprintf("context: %s", strings.Join(m.context, ", "))) + "\n"
@@ -233,23 +290,23 @@ func (m *Model) View() string {
 
 func (m *Model) handleSubmit() tea.Cmd {
 	input := strings.TrimSpace(m.textarea.Value())
-	m.textarea.Reset()
-
 	if input == "" {
 		return nil
 	}
+	if m.loading {
+		m.appendHistory(styleSystem.Render("busy: wait for the current reply or press esc"))
+		return nil
+	}
+	m.textarea.Reset()
 
-	// Handle slash commands
 	if strings.HasPrefix(input, "/") {
 		return m.handleSlashCommand(input)
 	}
 
-	// Regular chat
 	m.appendHistory(styleUser.Render("You: ") + input)
 	m.session.AddMessage(types.Message{Role: types.RoleUser, Content: m.buildContextualMessage(input)})
-	m.loading = true
 	m.appendHistory(styleAssistant.Render("Assistant: "))
-
+	m.replyLine = len(m.history) - 1
 	return m.streamResponse()
 }
 
@@ -260,19 +317,7 @@ func (m *Model) handleSlashCommand(input string) tea.Cmd {
 
 	switch cmd {
 	case "/help":
-		help := `Available commands:
-  /add <file>      Add file to context
-  /drop <file>     Remove file from context
-  /model <name>    Switch model
-  /undo            Restore last checkpoint
-  /diff            Show git diff
-  /commit [msg]    Git commit AI changes
-  /tokens          Show token usage
-  /cost            Show session cost
-  /clear           Clear conversation history
-  /agent <task>    Run autonomous agent task
-  /exit, /quit     Exit aicli`
-		m.appendHistory(styleSystem.Render(help))
+		m.appendHistory(styleSystem.Render(helpText))
 
 	case "/add":
 		if len(args) > 0 {
@@ -292,18 +337,12 @@ func (m *Model) handleSlashCommand(input string) tea.Cmd {
 			m.appendHistory(styleSystem.Render(fmt.Sprintf("✓ removed %s from context", args[0])))
 		}
 
+	case "/model":
+		return m.switchModel(args)
+
 	case "/clear":
 		m.history = nil
-		m.session = chat.NewSession(fmt.Sprintf("session-%d", os.Getpid()), m.provider,
-			func() int {
-				_, opts, _ := m.cfg.ActiveProvider()
-				return opts.MaxTokens
-			}(),
-			func() float64 {
-				_, opts, _ := m.cfg.ActiveProvider()
-				return opts.Temperature
-			}(),
-		)
+		m.session = newSession(m.cfg, m.provider, "session")
 		m.appendHistory(styleSystem.Render("conversation cleared"))
 
 	case "/tokens":
@@ -317,14 +356,19 @@ func (m *Model) handleSlashCommand(input string) tea.Cmd {
 		return m.undoLastCheckpoint()
 
 	case "/diff":
-		return m.showDiff()
+		return showDiff()
+
+	case "/commit":
+		return m.commitChanges(strings.Join(args, " "))
 
 	case "/agent":
-		if len(args) > 0 {
-			task := strings.Join(args, " ")
-			m.appendHistory(styleSystem.Render(fmt.Sprintf("🤖 starting agent: %s", task)))
-			return m.runAgent(task)
+		if len(args) == 0 {
+			m.appendHistory(styleError.Render("usage: /agent <task>"))
+			return nil
 		}
+		task := strings.Join(args, " ")
+		m.appendHistory(styleSystem.Render(fmt.Sprintf("🤖 starting agent: %s", task)))
+		return m.runAgent(task)
 
 	case "/exit", "/quit", "/q":
 		return tea.Quit
@@ -332,62 +376,119 @@ func (m *Model) handleSlashCommand(input string) tea.Cmd {
 	default:
 		m.appendHistory(styleError.Render(fmt.Sprintf("unknown command: %s (type /help)", cmd)))
 	}
-
-	m.viewport.SetContent(strings.Join(m.history, "\n"))
-	m.viewport.GotoBottom()
 	return nil
 }
 
+// streamResponse streams the assistant reply token by token into the viewport.
 func (m *Model) streamResponse() tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithCancel(context.Background())
-		m.cancelFn = cancel
+	ctx, cancel := context.WithCancel(context.Background())
+	sub := make(chan tea.Msg, 64)
+	m.start(sub, cancel)
+
+	session := m.session
+	go func() {
 		defer cancel()
-
-		ch, err := m.session.Stream(ctx)
+		ch, err := session.Stream(ctx)
 		if err != nil {
-			return streamDoneMsg{err: err}
+			sub <- streamDoneMsg{err: err}
+			return
 		}
-
-			for evt := range ch {
-			if evt.Err != nil {
-				return streamDoneMsg{err: evt.Err}
+		var streamErr error
+		// Range until the channel closes: Session appends the assistant
+		// message to history just before closing it.
+		for evt := range ch {
+			if evt.Err != nil && streamErr == nil {
+				streamErr = evt.Err
 			}
-			if evt.Done {
-				break
+			if evt.Delta != "" {
+				sub <- streamTokenMsg(evt.Delta)
 			}
 		}
-		return streamDoneMsg{}
-	}
+		if streamErr == nil {
+			streamErr = ctx.Err()
+		}
+		sub <- streamDoneMsg{err: streamErr}
+	}()
+	return waitFor(sub)
 }
 
-
+// runAgent runs an autonomous task, forwarding agent events to the UI and
+// pausing for y/n approval before dangerous tools.
 func (m *Model) runAgent(task string) tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	sub := make(chan tea.Msg, 64)
+	m.start(sub, cancel)
 
-		sessionID := fmt.Sprintf("agent-%d", os.Getpid())
-		_, opts, _ := m.cfg.ActiveProvider()
-		agentSession := chat.NewSession(sessionID, m.provider, opts.MaxTokens, opts.Temperature)
-
-		a := agent.New(agentSession, m.toolReg, m.checkMgr,
-			func(name, desc string) bool { return true }, // auto-approve in TUI for now
-			m.cfg.Agent.MaxIterations,
-		)
-
-		go func() {
-			_ = a.Run(ctx, task)
-		}()
-
-		// Drain events synchronously for MVP
-		for evt := range a.Events() {
-			_ = evt // events will be displayed via agentEventMsg in full version
+	autoApprove := m.cfg.Agent.AutoApprove || !m.cfg.Agent.ConfirmDangerous
+	replies := make(chan chan bool, 1)
+	approve := func(tool, desc string) bool {
+		if autoApprove {
+			return true
 		}
-		return streamDoneMsg{}
+		// Hand the reply channel to the forwarder below, which turns the
+		// EventApproval preceding this call into a prompt. Sending through
+		// the forwarder keeps the prompt after every earlier agent event.
+		reply := make(chan bool, 1)
+		replies <- reply // buffered; the agent asks for one approval at a time
+		select {
+		case ok := <-reply:
+			return ok
+		case <-ctx.Done():
+			return false
+		}
 	}
+
+	a := agent.New(newSession(m.cfg, m.provider, "agent"), m.toolReg, m.checkMgr,
+		approve, m.cfg.Agent.MaxIterations)
+
+	go func() {
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- a.Run(ctx, task) }()
+		for evt := range a.Events() {
+			if evt.Type == agent.EventApproval && !autoApprove {
+				select {
+				case reply := <-replies:
+					sub <- approvalRequestMsg{tool: evt.Tool, desc: evt.Message, reply: reply}
+				case <-ctx.Done():
+				}
+				continue
+			}
+			sub <- agentEventMsg(evt)
+		}
+		sub <- agentDoneMsg{err: <-errCh}
+	}()
+	return waitFor(sub)
 }
 
-func (m *Model) handleAgentEvent(evt agent.Event) tea.Cmd {
+func (m *Model) answerApproval(key tea.KeyMsg) tea.Cmd {
+	var allow bool
+	switch {
+	case key.String() == "y" || key.String() == "Y":
+		allow = true
+	case key.String() == "n" || key.String() == "N" || key.Type == tea.KeyEsc:
+		allow = false
+	case key.Type == tea.KeyCtrlC:
+		m.pending.reply <- false
+		m.pending = nil
+		if m.cancelFn != nil {
+			m.cancelFn()
+		}
+		return tea.Quit
+	default:
+		return nil // ignore other keys while waiting
+	}
+	m.pending.reply <- allow
+	verdict := "denied"
+	if allow {
+		verdict = "allowed"
+	}
+	m.appendHistory(styleSystem.Render(fmt.Sprintf("    %s %s", verdict, m.pending.tool)))
+	m.pending = nil
+	return waitFor(m.sub)
+}
+
+func (m *Model) handleAgentEvent(evt agent.Event) {
 	switch evt.Type {
 	case agent.EventMessage:
 		m.appendHistory(styleAssistant.Render("Agent: ") + evt.Message)
@@ -399,63 +500,141 @@ func (m *Model) handleAgentEvent(evt agent.Event) tea.Cmd {
 			result = result[:200] + "..."
 		}
 		m.appendHistory(styleTool.Render(fmt.Sprintf("     ✓ %s", result)))
+	case agent.EventCheckpoint:
+		m.touched[evt.Message] = true
+		m.appendHistory(styleSystem.Render(fmt.Sprintf("     checkpoint saved for %s (/undo to revert)", evt.Message)))
 	case agent.EventDone:
-		m.loading = false
 		m.appendHistory(styleSystem.Render("✓ agent task complete"))
 	case agent.EventError:
-		m.loading = false
 		m.appendHistory(styleError.Render("✗ agent error: " + evt.Err.Error()))
 	}
-	m.viewport.SetContent(strings.Join(m.history, "\n"))
-	m.viewport.GotoBottom()
+}
+
+func (m *Model) switchModel(args []string) tea.Cmd {
+	if len(args) == 0 {
+		_, opts, _ := m.cfg.ActiveProvider()
+		m.appendHistory(styleSystem.Render("current model: " + opts.Model + " (usage: /model <name>)"))
+		return nil
+	}
+	name, opts, err := m.cfg.ActiveProvider()
+	if err != nil {
+		m.appendHistory(styleError.Render("Error: " + err.Error()))
+		return nil
+	}
+	previous := opts.Model
+	m.cfg.SetActiveModel(args[0])
+	_, opts, _ = m.cfg.ActiveProvider()
+	p, err := providers.Build(name, opts)
+	if err != nil {
+		m.cfg.SetActiveModel(previous)
+		m.appendHistory(styleError.Render("Error: " + err.Error()))
+		return nil
+	}
+	m.provider = p
+	m.session.SetProvider(p)
+	m.appendHistory(styleSystem.Render(fmt.Sprintf("✓ switched %s model: %s → %s", name, previous, args[0])))
 	return nil
 }
 
 func (m *Model) undoLastCheckpoint() tea.Cmd {
+	checkMgr := m.checkMgr
 	return func() tea.Msg {
-		cp, err := m.checkMgr.Latest()
-		if err != nil || cp == nil {
-			return errorMsg(fmt.Errorf("no checkpoint to restore"))
-		}
-		if err := m.checkMgr.Restore(cp.ID); err != nil {
-			return errorMsg(err)
-		}
-		m.appendHistory(styleSystem.Render(fmt.Sprintf("✓ restored checkpoint: %s (%s)", cp.Label, cp.Timestamp.Format("15:04:05"))))
-		m.viewport.SetContent(strings.Join(m.history, "\n"))
-		m.viewport.GotoBottom()
-		return nil
-	}
-}
-
-func (m *Model) showDiff() tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-		diff, err := gitDiff(ctx)
+		cp, err := checkMgr.Latest()
 		if err != nil {
 			return errorMsg(err)
 		}
-		if diff == "" {
-			diff = "(no changes)"
+		if cp == nil {
+			return errorMsg(fmt.Errorf("no checkpoint to restore"))
 		}
-		m.appendHistory(styleTool.Render("git diff:\n" + diff))
-		m.viewport.SetContent(strings.Join(m.history, "\n"))
-		m.viewport.GotoBottom()
-		return nil
+		if err := checkMgr.Restore(cp.ID); err != nil {
+			return errorMsg(err)
+		}
+		if err := checkMgr.Delete(cp.ID); err != nil {
+			return errorMsg(err)
+		}
+		return infoMsg(fmt.Sprintf("✓ restored %s (%s, %s)",
+			strings.Join(cp.Paths(), ", "), cp.Label, cp.Timestamp.Format("15:04:05")))
 	}
 }
 
-func (m *Model) appendHistory(line string) {
-	m.history = append(m.history, line)
+// commitChanges stages only the files the agent wrote this session.
+func (m *Model) commitChanges(message string) tea.Cmd {
+	paths := make([]string, 0, len(m.touched))
+	for p := range m.touched {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	if message == "" {
+		message = "aicli: apply agent changes"
+	}
+	return func() tea.Msg {
+		ctx := context.Background()
+		if !git.IsRepo(ctx) {
+			return errorMsg(fmt.Errorf("not inside a git repository"))
+		}
+		var existing []string
+		for _, p := range paths {
+			if _, err := os.Stat(p); err == nil {
+				existing = append(existing, p)
+			}
+		}
+		if len(existing) == 0 {
+			return errorMsg(fmt.Errorf("no agent changes to commit"))
+		}
+		if err := git.AddAndCommit(ctx, existing, message); err != nil {
+			return errorMsg(err)
+		}
+		return infoMsg(fmt.Sprintf("✓ committed %d file(s): %s", len(existing), message))
+	}
+}
+
+func showDiff() tea.Cmd {
+	return func() tea.Msg {
+		diff, err := git.Diff(context.Background(), false)
+		if err != nil {
+			return errorMsg(err)
+		}
+		if strings.TrimSpace(diff) == "" {
+			return infoMsg("(no changes)")
+		}
+		return infoMsg("git diff:\n" + diff)
+	}
+}
+
+// --- helpers ---
+
+func (m *Model) start(sub chan tea.Msg, cancel context.CancelFunc) {
+	m.sub = sub
+	m.cancelFn = cancel
+	m.loading = true
+	m.cancelled = false
+}
+
+func (m *Model) finish() {
+	m.loading = false
+	m.cancelFn = nil
+	m.sub = nil
+}
+
+func (m *Model) refresh() {
 	m.viewport.SetContent(strings.Join(m.history, "\n"))
 	m.viewport.GotoBottom()
 }
 
-func (m *Model) appendToLast(delta string) {
-	if len(m.history) == 0 {
+func (m *Model) appendHistory(line string) {
+	m.history = append(m.history, line)
+	m.refresh()
+}
+
+// appendToReply adds streamed text to the reply's own line, so status lines
+// appended mid-stream (e.g. "busy") don't get tokens glued onto them.
+func (m *Model) appendToReply(delta string) {
+	if m.replyLine < 0 || m.replyLine >= len(m.history) {
 		m.history = append(m.history, delta)
+		m.replyLine = len(m.history) - 1
 		return
 	}
-	m.history[len(m.history)-1] += delta
+	m.history[m.replyLine] += delta
 }
 
 func (m *Model) buildContextualMessage(input string) string {
@@ -468,23 +647,10 @@ func (m *Model) buildContextualMessage(input string) string {
 	for _, path := range m.context {
 		content, err := os.ReadFile(path)
 		if err != nil {
-			sb.WriteString(fmt.Sprintf("\n[%s: could not read: %v]\n", path, err))
+			fmt.Fprintf(&sb, "\n[%s: could not read: %v]\n", path, err)
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("\n--- %s ---\n%s\n", path, string(content)))
+		fmt.Fprintf(&sb, "\n--- %s ---\n%s\n", path, string(content))
 	}
 	return sb.String()
-}
-
-func execCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, name, args...)
-}
-
-func gitDiff(ctx context.Context) (string, error) {
-	cmd := execCmd(ctx, "git", "diff", "--stat")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), nil // git diff returns exit 1 if no changes
-	}
-	return strings.TrimSpace(string(out)), nil
 }

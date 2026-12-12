@@ -15,8 +15,13 @@ type Checkpoint struct {
 	ID        string            `json:"id"`
 	Label     string            `json:"label"`
 	Timestamp time.Time         `json:"timestamp"`
-	Files     map[string]string `json:"files"` // path → content
+	Files     map[string]string `json:"files"`             // path → content
+	Created   []string          `json:"created,omitempty"` // paths that did not exist when the checkpoint was taken
+	Version   int               `json:"version,omitempty"` // 0 = legacy format where "" meant "did not exist"
 }
+
+// checkpointVersion is the on-disk format written by Create.
+const checkpointVersion = 2
 
 // CheckpointManager manages checkpoint creation and restoration.
 type CheckpointManager struct {
@@ -38,12 +43,13 @@ func (cm *CheckpointManager) Create(label string, paths []string) (*Checkpoint, 
 		Label:     label,
 		Timestamp: time.Now(),
 		Files:     make(map[string]string),
+		Version:   checkpointVersion,
 	}
 	for _, p := range paths {
 		content, err := os.ReadFile(p)
 		if err != nil {
 			if os.IsNotExist(err) {
-				cp.Files[p] = "" // file will be created; empty means "did not exist"
+				cp.Created = append(cp.Created, p)
 				continue
 			}
 			return nil, fmt.Errorf("checkpoint: read %s: %w", p, err)
@@ -67,10 +73,16 @@ func (cm *CheckpointManager) Restore(id string) error {
 	if err != nil {
 		return err
 	}
+	for _, path := range cp.Created {
+		// File did not exist at checkpoint time — remove it if it now exists.
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("checkpoint: remove %s: %w", path, err)
+		}
+	}
 	for path, content := range cp.Files {
-		if content == "" {
-			// File did not exist at checkpoint time — remove it if it now exists.
-			os.Remove(path)
+		if content == "" && cp.Version == 0 {
+			// Checkpoints written before v0.2.0 used "" to mean "did not exist".
+			_ = os.Remove(path)
 			continue
 		}
 		if err := atomicWrite(path, content); err != nil {
@@ -78,6 +90,26 @@ func (cm *CheckpointManager) Restore(id string) error {
 		}
 	}
 	return nil
+}
+
+// Delete removes a checkpoint from disk.
+func (cm *CheckpointManager) Delete(id string) error {
+	err := os.Remove(filepath.Join(cm.dir, id+".json"))
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("checkpoint: delete %s: %w", id, err)
+	}
+	return nil
+}
+
+// Paths returns every file path the checkpoint covers.
+func (cp *Checkpoint) Paths() []string {
+	paths := make([]string, 0, len(cp.Files)+len(cp.Created))
+	for p := range cp.Files {
+		paths = append(paths, p)
+	}
+	paths = append(paths, cp.Created...)
+	sort.Strings(paths)
+	return paths
 }
 
 // Load reads a checkpoint by ID.

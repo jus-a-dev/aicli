@@ -326,8 +326,7 @@ Usage:
   aicli init [--provider NAME] [--model NAME] [--global] [--force]
   aicli ask <prompt>
   aicli providers
-  aicli version
-`)
+  aicli version`)
 }
 
 func fatal(err error) {

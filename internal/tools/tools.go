@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Devn913/aicli/internal/editing"
 	"github.com/Devn913/aicli/pkg/types"
 )
 
@@ -30,6 +31,7 @@ func New() *Registry {
 	r := &Registry{handlers: make(map[string]Handler)}
 	r.register(readFileTool())
 	r.register(writeFileTool())
+	r.register(editFileTool())
 	r.register(listDirTool())
 	r.register(searchFilesTool())
 	r.register(runCommandTool())
@@ -92,7 +94,7 @@ func readFileTool() (types.Tool, Handler) {
 		Parameters: types.JSONSchema{
 			Type: "object",
 			Properties: map[string]types.JSONSchema{
-				"path": {Type: "string", Description: "The file path to read."},
+				"path":       {Type: "string", Description: "The file path to read."},
 				"start_line": {Type: "integer", Description: "Optional: first line to read (1-based)."},
 				"end_line":   {Type: "integer", Description: "Optional: last line to read (inclusive)."},
 			},
@@ -112,6 +114,9 @@ func readFileTool() (types.Tool, Handler) {
 		}
 		if e, ok := args["end_line"].(float64); ok && e > 0 && int(e) < end {
 			end = int(e)
+		}
+		if start >= len(lines) || start >= end {
+			return "", fmt.Errorf("read_file: line range %d-%d is outside the file (%d lines)", start+1, end, len(lines))
 		}
 		return strings.Join(lines[start:end], "\n"), nil
 	}
@@ -146,6 +151,53 @@ func writeFileTool() (types.Tool, Handler) {
 		}
 		lines := strings.Count(content, "\n") + 1
 		return fmt.Sprintf("wrote %d lines to %s", lines, path), nil
+	}
+	return tool, handler
+}
+
+func editFileTool() (types.Tool, Handler) {
+	tool := types.Tool{
+		Name: "edit_file",
+		Description: "Replace one exact block of text in an existing file. Prefer this over write_file for small changes. " +
+			"The search text must match the file exactly (including whitespace) and occur exactly once.",
+		Parameters: types.JSONSchema{
+			Type: "object",
+			Properties: map[string]types.JSONSchema{
+				"path":    {Type: "string", Description: "The file to edit."},
+				"search":  {Type: "string", Description: "The exact existing text to replace."},
+				"replace": {Type: "string", Description: "The new text."},
+			},
+			Required: []string{"path", "search", "replace"},
+		},
+	}
+	handler := func(_ context.Context, args map[string]any) (string, error) {
+		path, _ := args["path"].(string)
+		search, _ := args["search"].(string)
+		replace, _ := args["replace"].(string)
+		if path == "" || search == "" {
+			return "", fmt.Errorf("edit_file needs a path and non-empty search text")
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		switch n := strings.Count(string(content), search); n {
+		case 0:
+			return "", fmt.Errorf("search text not found in %s; read the file and copy the block exactly", path)
+		case 1:
+		default:
+			return "", fmt.Errorf("search text occurs %d times in %s; include more surrounding lines so it is unique", n, path)
+		}
+		res, err := editing.Apply(editing.Edit{
+			Path:     path,
+			Strategy: editing.StrategySearchReplace,
+			Search:   search,
+			Replace:  replace,
+		}, "")
+		if err != nil {
+			return "", err
+		}
+		return res.Diff, nil
 	}
 	return tool, handler
 }
@@ -216,9 +268,9 @@ func searchFilesTool() (types.Tool, Handler) {
 		Parameters: types.JSONSchema{
 			Type: "object",
 			Properties: map[string]types.JSONSchema{
-				"pattern":    {Type: "string", Description: "The text or regex pattern to search for."},
-				"path":       {Type: "string", Description: "Directory to search in. Defaults to current directory."},
-				"file_pattern": {Type: "string", Description: "Glob pattern for files to search (e.g. '*.go')."},
+				"pattern":        {Type: "string", Description: "The text or regex pattern to search for."},
+				"path":           {Type: "string", Description: "Directory to search in. Defaults to current directory."},
+				"file_pattern":   {Type: "string", Description: "Glob pattern for files to search (e.g. '*.go')."},
 				"case_sensitive": {Type: "boolean", Description: "Whether the search is case-sensitive. Default true."},
 			},
 			Required: []string{"pattern"},
@@ -296,6 +348,9 @@ func runCommandTool() (types.Tool, Handler) {
 			result = result[:8192] + "\n...(truncated)"
 		}
 		if err != nil {
+			if cmd.ProcessState == nil { // the shell never started
+				return "", fmt.Errorf("run_command: %w", err)
+			}
 			return fmt.Sprintf("exit code: %v\n%s", cmd.ProcessState.ExitCode(), result), nil
 		}
 		return result, nil
@@ -310,7 +365,7 @@ func webFetchTool() (types.Tool, Handler) {
 		Parameters: types.JSONSchema{
 			Type: "object",
 			Properties: map[string]types.JSONSchema{
-				"url":      {Type: "string", Description: "The URL to fetch."},
+				"url":       {Type: "string", Description: "The URL to fetch."},
 				"max_chars": {Type: "integer", Description: "Maximum characters to return. Default 8000."},
 			},
 			Required: []string{"url"},
