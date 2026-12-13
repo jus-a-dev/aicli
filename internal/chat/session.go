@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Devn913/aicli/internal/providers"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/providers"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 const (

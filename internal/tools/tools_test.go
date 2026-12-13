@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Devn913/aicli/internal/tools"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/tools"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 func TestReadFile(t *testing.T) {

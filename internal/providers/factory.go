@@ -4,10 +4,10 @@ package providers
 import (
 	"fmt"
 
-	"github.com/Devn913/aicli/internal/config"
-	"github.com/Devn913/aicli/internal/providers/anthropic"
-	"github.com/Devn913/aicli/internal/providers/ollama"
-	oai "github.com/Devn913/aicli/internal/providers/openai"
+	"github.com/jus-a-dev/aicli/internal/config"
+	"github.com/jus-a-dev/aicli/internal/providers/anthropic"
+	"github.com/jus-a-dev/aicli/internal/providers/ollama"
+	oai "github.com/jus-a-dev/aicli/internal/providers/openai"
 )
 
 // BuildRegistry creates a Registry populated from the given config.

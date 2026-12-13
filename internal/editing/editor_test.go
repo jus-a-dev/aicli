@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Devn913/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/internal/editing"
 )
 
 func TestWholeFileEdit(t *testing.T) {

@@ -12,11 +12,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Devn913/aicli/internal/chat"
-	"github.com/Devn913/aicli/internal/cli"
-	"github.com/Devn913/aicli/internal/config"
-	"github.com/Devn913/aicli/internal/providers"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/chat"
+	"github.com/jus-a-dev/aicli/internal/cli"
+	"github.com/jus-a-dev/aicli/internal/config"
+	"github.com/jus-a-dev/aicli/internal/providers"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // Version is set at build time with -ldflags.

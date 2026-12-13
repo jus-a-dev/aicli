@@ -10,7 +10,7 @@
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Please report security vulnerabilities by emailing the maintainer directly or opening a [GitHub Security Advisory](https://github.com/Devn913/aicli/security/advisories/new).
+Please report security vulnerabilities by emailing the maintainer directly or opening a [GitHub Security Advisory](https://github.com/jus-a-dev/aicli/security/advisories/new).
 
 Include:
 - Description of the vulnerability

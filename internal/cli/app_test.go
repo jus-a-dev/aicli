@@ -11,9 +11,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Devn913/aicli/internal/config"
-	"github.com/Devn913/aicli/internal/editing"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/config"
+	"github.com/jus-a-dev/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // fakeProvider streams fixed deltas for chat and replays scripted

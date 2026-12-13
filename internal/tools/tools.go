@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Devn913/aicli/internal/editing"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // Handler is a function that executes a tool call and returns a result string.
