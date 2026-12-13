@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Devn913/aicli/internal/config"
+	"github.com/jus-a-dev/aicli/internal/config"
 )
 
 func TestDefaults(t *testing.T) {

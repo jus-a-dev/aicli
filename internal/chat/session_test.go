@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 type streamProvider struct{ events []types.StreamEvent }

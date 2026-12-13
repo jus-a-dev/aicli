@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // Provider is the unified interface all LLM backends must implement.

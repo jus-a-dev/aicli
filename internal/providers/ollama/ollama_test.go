@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Devn913/aicli/internal/providers/ollama"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/providers/ollama"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 func TestCompleteSendsToolsAndParsesToolCalls(t *testing.T) {

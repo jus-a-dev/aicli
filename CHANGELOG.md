@@ -42,4 +42,4 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Slash commands**: `/add`, `/drop`, `/clear`, `/undo`, `/diff`, `/commit`, `/tokens`, `/agent`, `/help`
 - Single Go binary — no runtime dependencies
 
-[0.1.0]: https://github.com/Devn913/aicli/releases/tag/v0.1.0
+[0.1.0]: https://github.com/jus-a-dev/aicli/releases/tag/v0.1.0

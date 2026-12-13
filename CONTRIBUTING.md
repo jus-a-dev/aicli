@@ -12,7 +12,7 @@ Thank you for your interest in contributing! This guide will help you get starte
 ### Clone and build
 
 ```bash
-git clone https://github.com/Devn913/aicli.git
+git clone https://github.com/jus-a-dev/aicli.git
 cd aicli
 make build        # builds dist/aicli
 make test         # runs all tests

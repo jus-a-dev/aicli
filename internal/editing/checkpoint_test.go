@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Devn913/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/internal/editing"
 )
 
 func TestCheckpointRestoresModifiedFile(t *testing.T) {

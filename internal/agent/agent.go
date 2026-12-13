@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Devn913/aicli/internal/chat"
-	"github.com/Devn913/aicli/internal/editing"
-	"github.com/Devn913/aicli/internal/tools"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/chat"
+	"github.com/jus-a-dev/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/internal/tools"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // Status represents the current agent state.

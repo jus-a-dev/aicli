@@ -2,10 +2,10 @@
 
 > An open-source AI coding terminal assistant — multi-model, git-native, privacy-first.
 
-[![CI](https://github.com/Devn913/aicli/actions/workflows/ci.yml/badge.svg)](https://github.com/Devn913/aicli/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/Devn913/aicli)](LICENSE)
+[![CI](https://github.com/jus-a-dev/aicli/actions/workflows/ci.yml/badge.svg)](https://github.com/jus-a-dev/aicli/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/jus-a-dev/aicli)](LICENSE)
 [![Go Version](https://img.shields.io/badge/go-1.26+-blue)](go.mod)
-[![Release](https://img.shields.io/github/v/release/Devn913/aicli)](https://github.com/Devn913/aicli/releases)
+[![Release](https://img.shields.io/github/v/release/jus-a-dev/aicli)](https://github.com/jus-a-dev/aicli/releases)
 
 ```
 ⚡ aicli  │  gpt-4o  │  myproject
@@ -35,7 +35,7 @@
 ### Starter setup
 ```bash
 # 1. Clone the repo
-git clone https://github.com/Devn913/aicli.git
+git clone https://github.com/jus-a-dev/aicli.git
 cd aicli
 
 # 2. Install Go
@@ -53,20 +53,20 @@ aicli init --provider openrouter
 
 ### Homebrew (macOS / Linux)
 ```bash
-brew install Devn913/tap/aicli
+brew install jus-a-dev/tap/aicli
 ```
 
 ### Go install
 ```bash
-go install github.com/Devn913/aicli/cmd/aicli@latest
+go install github.com/jus-a-dev/aicli/cmd/aicli@latest
 ```
 
 ### Download binary
-Grab the latest binary from [Releases](https://github.com/Devn913/aicli/releases) for your platform.
+Grab the latest binary from [Releases](https://github.com/jus-a-dev/aicli/releases) for your platform.
 
 ### Build from source
 ```bash
-git clone https://github.com/Devn913/aicli.git
+git clone https://github.com/jus-a-dev/aicli.git
 cd aicli
 go install ./cmd/aicli
 ```
@@ -273,4 +273,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). All contributions welcome.
 
 ## License
 
-[Apache 2.0](LICENSE) © 2026 Devn913
+[Apache 2.0](LICENSE) © 2026 jus-a-dev

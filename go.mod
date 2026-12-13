@@ -1,4 +1,4 @@
-module github.com/Devn913/aicli
+module github.com/jus-a-dev/aicli
 
 go 1.26
 

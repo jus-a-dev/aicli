@@ -15,14 +15,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/Devn913/aicli/internal/agent"
-	"github.com/Devn913/aicli/internal/chat"
-	"github.com/Devn913/aicli/internal/config"
-	"github.com/Devn913/aicli/internal/editing"
-	"github.com/Devn913/aicli/internal/git"
-	"github.com/Devn913/aicli/internal/providers"
-	"github.com/Devn913/aicli/internal/tools"
-	"github.com/Devn913/aicli/pkg/types"
+	"github.com/jus-a-dev/aicli/internal/agent"
+	"github.com/jus-a-dev/aicli/internal/chat"
+	"github.com/jus-a-dev/aicli/internal/config"
+	"github.com/jus-a-dev/aicli/internal/editing"
+	"github.com/jus-a-dev/aicli/internal/git"
+	"github.com/jus-a-dev/aicli/internal/providers"
+	"github.com/jus-a-dev/aicli/internal/tools"
+	"github.com/jus-a-dev/aicli/pkg/types"
 )
 
 // --- styles ---
